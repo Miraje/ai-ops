@@ -210,6 +210,20 @@ body[data-conn="down"] main { opacity: 0.55; }
 .switch { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-sm); color: var(--muted); -webkit-user-select: none; user-select: none; }
 .switch input { accent-color: var(--blue); margin: 0; }
 
+/* On/off switch for things that can be changed from here: a button with role="switch". */
+.tgl { position: relative; flex: none; display: inline-block; width: 34px; height: 20px; padding: 0; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-2); vertical-align: middle; transition: background-color 0.15s, border-color 0.15s; }
+.tgl:focus-visible { border-radius: 999px; }
+.tgl-knob { position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--muted); transition: transform 0.15s, background-color 0.15s; }
+.tgl:hover { border-color: var(--blue); }
+.tgl[aria-checked="true"] { border-color: var(--blue-solid); background: var(--blue-solid); }
+.tgl[aria-checked="true"] .tgl-knob { background: #fff; transform: translateX(14px); }
+.tgl[aria-disabled="true"], .pointer-on-hover .tgl[aria-disabled="true"] { cursor: not-allowed; opacity: 0.55; }
+.tgl[aria-disabled="true"]:hover { border-color: var(--line); }
+.tgl[aria-checked="true"][aria-disabled="true"]:hover { border-color: var(--blue-solid); }
+.tgl.busy, .pointer-on-hover .tgl.busy { cursor: progress; opacity: 0.8; }
+.tgl.busy .tgl-knob { animation: tgl-wait 0.8s ease-in-out infinite alternate; }
+@keyframes tgl-wait { to { opacity: 0.4; } }
+
 /* ---------- cards ---------- */
 
 .card { min-width: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
@@ -366,6 +380,10 @@ ol.biggest > li { padding-left: 2px; }
 .tbl td.name { min-width: 9rem; overflow-wrap: anywhere; }
 .tbl td.src { color: var(--muted); }
 .tbl tr.off td { color: var(--muted); }
+.tbl th.sw-col, .tbl td.sw-col { width: 1%; padding-left: 8px; padding-right: 4px; }
+.tbl td .sub { display: block; font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }
+.tbl td .sub.bad { color: var(--red-ink); }
+.tbl td .sub.warn { color: var(--amber-ink); }
 
 .th-btn { display: inline-flex; align-items: center; gap: 4px; font-weight: inherit; color: inherit; white-space: nowrap; }
 .num .th-btn { justify-content: flex-end; }

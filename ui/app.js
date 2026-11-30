@@ -27,6 +27,7 @@ const el = {
     liveAge: $("live-age"),
     refresh: $("refresh"),
     main: $("main"),
+    announce: $("announce"),
 };
 
 function normalizePrefs(raw) {
@@ -73,6 +74,19 @@ async function api(path, timeoutMs = 8000) {
     const res = await fetch(`api/${path}`, { cache: "no-store", signal: timeout(timeoutMs) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res.json();
+}
+
+/** The extension answers a refusal with a status code and { error: "…" }; that text is what gets thrown. */
+async function post(path, body, timeoutMs = 30000) {
+    const res = await fetch(`api/${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), cache: "no-store", signal: timeout(timeoutMs) });
+    let data = null;
+    try {
+        data = await res.json();
+    } catch {
+        // No JSON in the body: the status alone is reported below.
+    }
+    if (!res.ok) throw new Error((data && data.error) || `HTTP ${res.status}`);
+    return data;
 }
 
 /* ---------- notices ---------- */
@@ -166,6 +180,39 @@ function togglePanel(id, collapsedNow) {
     queuePref("collapsed");
 }
 
+/* ---------- keeping a switch where it was clicked ---------- */
+
+// A change repaints the tab several times, and what sits above the switch can grow or shrink in between
+// (a suggestion that no longer applies, a longer message). Held switches (data-focus keys) stay put on screen.
+const held = new Set();
+
+/** Notes where the first held switch is; the returned function scrolls the page so it is back at that height. */
+function holdAnchor(root) {
+    for (const key of held) {
+        const find = () => root.querySelector(`[data-focus="${CSS.escape(key)}"]`);
+        const node = find();
+        if (!node) continue;
+        const top = node.getBoundingClientRect().top;
+        return () => {
+            const now = find();
+            const shift = now ? now.getBoundingClientRect().top - top : 0;
+            if (Math.abs(shift) >= 1) window.scrollBy(0, shift);
+        };
+    }
+    return null;
+}
+
+const hold = (key) => held.add(key);
+const release = (key) => held.delete(key);
+
+/** For screen readers only: repainting replaces the controls, so nothing else says that a change went through. */
+function announce(text) {
+    el.announce.textContent = "";
+    setTimeout(() => {
+        el.announce.textContent = text;
+    }, 60);
+}
+
 /* ---------- painting ---------- */
 
 function paintAgents(force = false) {
@@ -189,8 +236,10 @@ function paintAgents(force = false) {
 function paintContext(force = false) {
     const root = el.panel.context;
     const saved = captureFocus(root);
+    const anchor = holdAnchor(root);
     const ok = guard("the usage report", () => renderContext(root, state.context, ui, force));
     restoreFocus(root, saved);
+    if (anchor) anchor();
     if (ok) {
         state.dirty.context = false;
         tickTimes(root);
@@ -270,15 +319,15 @@ async function pollContext() {
     try {
         data = await api(`context?days=${prefs.days}${scope ? `&session=${encodeURIComponent(scope.id)}` : ""}`, 20000);
     } catch (e) {
-        if (key !== ctxKey()) return;
+        if (key !== ctxKey()) return false;
         notify("ctx", "warn", `Could not refresh the usage report: ${describe(e)}. ${state.context ? "Showing the last report." : "Retrying…"}`);
         if (!state.context) fill(el.panel.context, empty("The usage report is not available yet. Retrying…"));
-        return;
+        return false;
     }
     if (key !== ctxKey()) {
         // The window or session changed while this was in flight.
         jobs.context.last = 0;
-        return;
+        return false;
     }
     notify("ctx", "warn", "");
     const signature = sig(data);
@@ -292,6 +341,7 @@ async function pollContext() {
     updateBadges();
     syncStale();
     if (state.dirty.context && state.tab === "context") paintContext(keyChanged);
+    return true;
 }
 
 const jobs = {
@@ -302,6 +352,17 @@ const jobs = {
 // A standalone page lives in an ordinary browser tab, often in the background: it keeps the title badge current.
 const standalone = () => !!(state.agents && state.agents.live && state.agents.live.standalone);
 
+function runJob(j) {
+    if (j.running) return j.running;
+    j.busy = true;
+    j.last = Date.now();
+    j.running = j.run().finally(() => {
+        j.busy = false;
+        j.running = null;
+    });
+    return j.running;
+}
+
 function tick() {
     const now = Date.now();
     for (const [name, j] of Object.entries(jobs)) {
@@ -309,11 +370,7 @@ function tick() {
         const away = document.hidden && !!state[name];
         if (away && !(name === "agents" && standalone())) continue;
         if (j.busy || now - j.last < (away ? AGENTS_MS.hidden : j.every())) continue;
-        j.busy = true;
-        j.last = now;
-        j.run().finally(() => {
-            j.busy = false;
-        });
+        runJob(j);
     }
 }
 
@@ -321,6 +378,12 @@ function requestContext() {
     syncStale();
     jobs.context.last = 0;
     tick();
+}
+
+/** Fetches a report that postdates a change (one already in flight may predate it, so it is waited out first); resolves to whether it arrived. */
+async function refreshContext() {
+    if (jobs.context.running) await jobs.context.running.catch(() => {});
+    return runJob(jobs.context);
 }
 
 /* ---------- connection indicator ---------- */
@@ -413,6 +476,11 @@ const ui = {
     togglePanel,
     rerender,
     fetchJson: api,
+    post,
+    refreshContext,
+    hold,
+    release,
+    announce,
     analyse,
     clearScope,
 };

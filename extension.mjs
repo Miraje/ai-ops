@@ -3,8 +3,9 @@
 // context usage: which tools, skills and agents are offered versus actually used, what that
 // costs in AIU, and what to change to use AI more efficiently.
 //
-// Read-only by design: it reads ~/.copilot data and this session's RPC state, and never changes
-// any configuration. The UI is a loopback page served by lib/server.mjs.
+// It reads ~/.copilot data and this session's RPC state. The one thing it changes is what you switch
+// in the dashboard: skills, MCP servers and instruction files, for this session only. The actions
+// below that the agent can call are read-only. The UI is a loopback page served by lib/server.mjs.
 
 import { joinSession, createCanvas, CanvasError } from "@github/copilot-sdk/extension";
 import { createDashboard } from "./lib/server.mjs";
@@ -88,3 +89,6 @@ const canvas = createCanvas({
 });
 
 session = await joinSession({ canvases: [canvas] });
+
+// The app may not remember instruction switches made here across a restart; put them back (best effort).
+dashboard.restore().catch((e) => dbg("restore failed", e));

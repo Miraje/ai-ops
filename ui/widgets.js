@@ -93,6 +93,23 @@ export function searchBox(placeholder, value, onInput) {
     return input;
 }
 
+/**
+ * On/off switch. `busy` = a change is in flight; `locked` = shown but unusable, and `title` says why.
+ * Both use aria-disabled rather than disabled, so the explanation stays reachable by keyboard and hover.
+ * `onChange(next, button)` gets the state being asked for; `key` lets focus follow the switch when rows reorder.
+ */
+export function toggle({ on, label, onChange, busy = false, locked = false, title = "", key = "" }) {
+    const btn = h(
+        "button",
+        { type: "button", class: busy ? "tgl busy" : "tgl", role: "switch", "aria-checked": String(!!on), "aria-label": label, "aria-disabled": locked || busy ? "true" : null, title: title || null, "data-focus": key || null },
+        h("span", { class: "tgl-knob", "aria-hidden": "true" }),
+    );
+    btn.addEventListener("click", () => {
+        if (!locked && !busy) onChange(!on, btn);
+    });
+    return btn;
+}
+
 /** Segmented bar. `segs` = [{ key, label, value, text }]; `marker` = { at: 0..100, label }. */
 export function stackBar(segs, { marker = null, cls = "" } = {}) {
     const total = segs.reduce((a, x) => a + Math.max(0, x.value), 0) || 1;

@@ -2,7 +2,7 @@
 // Re-rendered from scratch on every update; anything the user can change lives in `st` (or in saved prefs).
 
 import { h, s, fill, clamp, plural, fmtInt, fmtTok, fmtAiu, fmtPct, fmtDur, fmtDateTime, timeEl, captureFocus, restoreFocus } from "./dom.js";
-import { badge, kpi, banner, empty, note, card, chips, searchBox, stackBar, legend, dataTable, nextSort } from "./widgets.js";
+import { badge, kpi, banner, empty, note, card, chips, searchBox, stackBar, legend, dataTable, nextSort, toggle } from "./widgets.js";
 
 const TOOL_LIMIT = 25;
 const SKILL_LIMIT = 15;
@@ -24,6 +24,12 @@ const st = {
     skillView: "all",
     skillSort: { key: "uses", dir: "desc" },
     skillsAll: false,
+    mcpSort: { key: "loadedTokens", dir: "desc" },
+    instrSort: { key: "tokens", dir: "desc" },
+    busy: new Map(), // "kind:name" -> the state a switch is being moved to
+    flash: new Map(), // "kind:name" -> { kind, text, base }: the last thing that went wrong with a switch; `base` is the state it stayed in
+    assumed: new Map(), // "kind:name" -> a change that went through but whose report has not come back yet
+    seen: null, // the report that was last drawn
     agentSort: { key: "runs", dir: "desc" },
     hogSort: { key: "outTokens", dir: "desc" },
     sessionSort: { key: "aiu", dir: "desc" },
@@ -71,6 +77,115 @@ function selecting(root) {
 const hasInventory = (data) => !!(data.host && data.host.toolsAvailable && data.tools && data.tools.summary && data.tools.summary.offered > 0);
 // Where the offered toolset comes from, for use in sentences.
 const inventoryFrom = (data) => (data.host && data.host.source === "snapshot" ? "the saved snapshot" : "the session that opened this dashboard");
+
+/* ---------- switching skills, MCP servers and instruction files ---------- */
+
+const WHAT = { skill: "skill", mcp: "MCP server", instruction: "instruction file" };
+const STARTS_OFF = "Starts switched off. Change it in the app's Customize panel.";
+const STALE_TIP = "Copilot is not reporting its tool list right now (it does this while it rebuilds the list, for example after a skill or MCP server is switched). The tool figures show the last list it reported and update on their own.";
+const keyOf = (kind, id) => `${kind}:${id}`;
+const canSwitch = (data) => !!(data.customize && data.customize.canToggle);
+const isStandalone = (data) => !!(data.host && data.host.standalone);
+const staleBadge = (data) => (data.tools && data.tools.stale ? badge("tool list not refreshed yet", "warn", STALE_TIP) : null);
+const readOnlyReason = (data) =>
+    isStandalone(data) ? "Read-only in this view. Open the dashboard from the Copilot app to switch things on and off." : "Not available yet: the session that opened this dashboard is not ready.";
+
+/** What a switch shows: the state it is moving to, or one that went through before its report came back, else the reported one. */
+function shownState(kind, id, enabled) {
+    const key = keyOf(kind, id);
+    if (st.busy.has(key)) return st.busy.get(key);
+    return st.assumed.has(key) ? st.assumed.get(key) : enabled;
+}
+
+/** The switch for one row; `locked` is the reason it cannot be used, if there is one. */
+function switchFor(data, ui, { kind, id, name = id, enabled, locked = "" }) {
+    const key = keyOf(kind, id);
+    const busy = st.busy.has(key);
+    const on = shownState(kind, id, enabled);
+    const reason = canSwitch(data) ? locked : readOnlyReason(data);
+    return toggle({
+        on,
+        key,
+        busy,
+        label: `${WHAT[kind]} ${name}`,
+        locked: !!reason,
+        title: reason || (busy ? (on ? "Switching on…" : "Switching off…") : on ? "On · click to switch off for this session" : "Off · click to switch on for this session"),
+        onChange: (next) => change(ui, kind, id, name, next),
+    });
+}
+
+/** What went wrong with the last change to a row, shown under its name while the row is still in the state it was left in. */
+function flashOf(kind, id, enabled) {
+    const key = keyOf(kind, id);
+    const f = st.flash.get(key);
+    if (!f) return null;
+    if (f.base !== enabled) {
+        st.flash.delete(key);
+        return null;
+    }
+    return h("span", { class: `sub ${f.kind}` }, f.text);
+}
+
+let mcpTimer = 0;
+
+/**
+ * Switches one item and shows the outcome in its own row: a message at the top of the page would be out of
+ * sight. The switch stays busy until a report that postdates the change has been drawn.
+ */
+async function change(ui, kind, id, name, enabled) {
+    const key = keyOf(kind, id);
+    if (st.busy.has(key)) return;
+    st.flash.delete(key);
+    st.assumed.delete(key);
+    st.busy.set(key, enabled);
+    ui.hold(key);
+    ui.rerender();
+    const subject = `${WHAT[kind]} ${name}`;
+    const verb = enabled ? "on" : "off";
+    let went = false;
+    let said = `${subject} switched ${verb}.`;
+    try {
+        const res = await ui.post("toggle", { kind, name: id, enabled });
+        went = true;
+        if (res && typeof res.effective === "boolean" && res.effective !== enabled) {
+            const text = `Copilot reports it is still ${res.effective ? "on" : "off"}.`;
+            st.flash.set(key, { kind: "warn", base: !enabled, text });
+            said = `${subject}: ${text}`;
+        }
+    } catch (e) {
+        const why = e && e.name === "TimeoutError" ? "the extension took too long to answer" : e && e.message ? e.message : "unknown error";
+        st.flash.set(key, { kind: "bad", base: !enabled, text: `Could not switch ${verb}: ${why}` });
+        said = `Could not switch ${subject} ${verb}: ${why}`;
+    }
+    try {
+        const fresh = await ui.refreshContext();
+        if (went && !fresh && !st.flash.has(key)) st.assumed.set(key, enabled);
+    } catch {
+        if (went && !st.flash.has(key)) st.assumed.set(key, enabled);
+    } finally {
+        st.busy.delete(key);
+        ui.rerender();
+        ui.release(key);
+        ui.announce(said);
+    }
+    if (went && kind === "mcp" && enabled) {
+        // A server that was just switched on may still be connecting; look again once it has had time to.
+        clearTimeout(mcpTimer);
+        mcpTimer = setTimeout(() => ui.refreshContext().catch(() => {}), 2500);
+    }
+}
+
+/** Says whose session the switches change, or why they do nothing here. `full` is for the first card that has switches. */
+function scopeNote(data, full = false) {
+    if (!canSwitch(data)) {
+        if (!isStandalone(data)) return note("Switches are not available yet: the session that opened this dashboard is not ready.");
+        return note(full ? "Read-only in this view: switches work only inside the Copilot app, where this dashboard is attached to a session." : "Read-only in this view. Switches work only inside the Copilot app.");
+    }
+    const title = data.host && data.host.title;
+    const who = `the session that opened this dashboard${title ? ` (“${shorten(title, 50)}”)` : ""}`;
+    const away = data.scope && data.scope.kind === "session" ? " That is not the session you are analysing." : "";
+    return note(full ? `Switches change only ${who}, not your saved settings, and apply from its next message, which usually pays a one-time prompt-cache miss.${away}` : `Switches apply to ${who} only, from its next message.${away}`);
+}
 
 /* ---------- banners and headline numbers ---------- */
 
@@ -351,10 +466,16 @@ function usedTable(list) {
     ).el;
 }
 
+const mcpTone = (g) => (!g.enabled ? "off" : g.status === "connected" ? "" : g.status === "failed" ? "bad" : "warn");
+const mcpBadge = (g) => {
+    const tone = mcpTone(g);
+    return badge(g.enabled ? g.status || "unknown" : "disabled", tone === "" ? "good" : tone === "off" ? "dim" : tone);
+};
+
 function groupTile(g, ui) {
-    const tone = g.kind !== "mcp" ? "" : !g.enabled ? "off" : g.status === "connected" ? "" : g.status === "failed" ? "bad" : "warn";
+    const tone = g.kind !== "mcp" ? "" : mcpTone(g);
     const active = st.group === g.name;
-    const status = g.kind === "mcp" ? badge(g.enabled ? g.status || "unknown" : "disabled", tone === "" ? "good" : tone === "off" ? "dim" : tone) : null;
+    const status = g.kind === "mcp" ? mcpBadge(g) : null;
     const usedPct = g.offered ? clamp((g.used / g.offered) * 100, 0, 100) : 0;
     const kids = [
         h("span", { class: "tile-head" }, h("strong", { title: g.name }, g.name), status),
@@ -436,7 +557,7 @@ function toolsCard(data, ui) {
         ui,
         "tools",
         "Tools: offered vs. used",
-        { hint: days },
+        { hint: days, actions: staleBadge(data) },
         h(
             "p",
             { class: "lead" },
@@ -496,15 +617,29 @@ function skillsCard(data, ui) {
     const sk = data.skills || {};
     const sum = sk.summary || {};
     const days = windowText(data.windowDays);
-    const rows = (sk.rows || []).slice().sort((a, b) => b.tokens - a.tokens);
+    // A switched-off skill lists 0 tokens; `cost` is what it would add if it were on.
+    const cost = (r) => (Number.isFinite(r.cost) ? r.cost : r.tokens);
+    const rows = (sk.rows || []).slice().sort((a, b) => cost(b) - cost(a));
     if (!rows.length) return sec(ui, "skills", "Skills", { hint: days }, empty(`No skills found in ${inventoryFrom(data)}.`));
     if (st.skillView !== "all" && !SKILL_VIEWS.some((v) => v.id === st.skillView && rows.some(v.test))) st.skillView = "all";
     const view = SKILL_VIEWS.find((v) => v.id === st.skillView) || SKILL_VIEWS[0];
     const items = SKILL_VIEWS.filter((v) => v.id === "all" || rows.some(v.test)).map((v) => ({ id: v.id, label: v.label, count: rows.filter(v.test).length }));
+    const on = (r) => shownState("skill", r.name, r.enabled);
     const cols = [
-        { key: "name", label: "Skill", cls: "name", render: (r) => code(r.name) },
+        { key: "enabled", label: "On", cls: "sw-col", value: (r) => (r.enabled ? 1 : 0), render: (r) => switchFor(data, ui, { kind: "skill", id: r.name, enabled: r.enabled }) },
+        { key: "name", label: "Skill", cls: "name", render: (r) => [code(r.name), flashOf("skill", r.name, r.enabled)] },
         { key: "source", label: "Source", cls: "wide", render: (r) => srcLabel(r.source) },
-        { key: "tokens", label: "Listing tokens", num: true, title: "Size of this skill's entry in the list every request carries", render: (r) => (r.enabled ? fmtTok(r.tokens) : "off") },
+        {
+            key: "tokens",
+            label: "Listing tokens",
+            num: true,
+            title: "Size of this skill's entry in the list every request carries",
+            value: cost,
+            render: (r) =>
+                on(r)
+                    ? fmtTok(cost(r))
+                    : h("span", { class: "dim", title: cost(r) ? `Would add ≈ ${fmtInt(cost(r))} tokens to every request if switched on` : null }, cost(r) ? `off (≈ ${fmtTok(cost(r))})` : "off"),
+        },
         { key: "uses", label: "Uses", num: true, render: (r) => fmtInt(r.uses) },
         { key: "userInvoked", label: "By you", num: true, title: "Times you invoked it yourself", render: (r) => fmtInt(r.userInvoked) },
         { key: "sessions", label: "Sessions", num: true, cls: "wide", render: (r) => fmtInt(r.sessions) },
@@ -524,7 +659,7 @@ function skillsCard(data, ui) {
                 st.skillsAll = true;
                 paint();
             },
-            rowProps: (r) => (r.enabled ? null : { class: "off" }),
+            rowProps: (r) => (on(r) ? null : { class: "off" }),
         }),
     );
     const gone = sk.elsewhere || [];
@@ -541,6 +676,7 @@ function skillsCard(data, ui) {
             strong(`${fmtInt(sum.used)} used`),
             ` in ${days}; the ${fmtInt(sum.unused)} unused ones account for ≈ ${fmtTok(sum.unusedTokens)} tokens.`,
         ),
+        scopeNote(data, true),
         items.length > 2
             ? chips(
                   items,
@@ -555,6 +691,150 @@ function skillsCard(data, ui) {
             : null,
         table.el,
         gone.length ? note(`Also used but no longer installed: ${gone.map((x) => x.name).join(", ")}.`) : null,
+    );
+}
+
+const LOCATION = { user: "user", repository: "repository", "working-directory": "working folder", plugin: "plugin" };
+const PENDING_TIP = "Copilot has not reported its tool list since this change, so this still shows the earlier list.";
+
+function mcpCard(data, ui) {
+    const groups = ((data.tools && data.tools.groups) || []).filter((g) => g.kind === "mcp" && g.listed);
+    if (!groups.length) return null;
+    const days = windowText(data.windowDays);
+    const inv = hasInventory(data);
+    const live = groups.filter((g) => g.enabled);
+    const loaded = inv ? live.reduce((a, g) => a + (g.offered ? g.loadedTokens || 0 : 0), 0) : 0;
+    const idle = live.filter((g) => !g.calls).length;
+    const broken = live.filter((g) => g.status === "failed").length;
+    const idleText = !idle ? "" : idle < live.length ? ` ${fmtInt(idle)} of them had no calls in ${days}.` : live.length === 1 ? ` It had no calls in ${days}.` : ` None of them had calls in ${days}.`;
+    const on = (g) => shownState("mcp", g.name, g.enabled);
+    const toolsCell = (g) => {
+        if (!inv) return "–";
+        if (g.pending) return h("span", { class: "dim", title: PENDING_TIP }, g.enabled ? "not listed yet" : `${fmtInt(g.offered)} (before the change)`);
+        if (!g.offered) return g.enabled && g.status === "connected" ? "0" : "–";
+        return [fmtInt(g.offered), g.loaded ? h("span", { class: "dim" }, ` · ${fmtInt(g.loaded)} loaded`) : null];
+    };
+    const cols = [
+        { key: "enabled", label: "On", cls: "sw-col", value: (g) => (g.enabled ? 1 : 0), render: (g) => switchFor(data, ui, { kind: "mcp", id: g.name, enabled: g.enabled }) },
+        {
+            key: "name",
+            label: "Server",
+            cls: "name",
+            render: (g) => [code(g.name), g.enabled && g.error ? h("span", { class: "sub bad", title: g.error }, shorten(String(g.error).replace(/^failed to initialize MCP client:\s*/i, ""), 120)) : null, flashOf("mcp", g.name, g.enabled)],
+        },
+        { key: "status", label: "Status", value: (g) => (g.enabled ? g.status || "unknown" : "disabled"), render: (g) => mcpBadge(g) },
+        { key: "source", label: "Source", cls: "wide", render: (g) => srcLabel(g.source) },
+        { key: "offered", label: "Tools", num: true, title: "Tools it offers, and how many of them are loaded in every request", value: (g) => (inv ? g.offered : 0), render: toolsCell },
+        {
+            key: "loadedTokens",
+            label: "Loaded tokens",
+            num: true,
+            title: "Size of the tool definitions this server keeps in every request",
+            value: (g) => (inv && g.enabled ? g.loadedTokens || 0 : 0),
+            render: (g) => (inv && g.enabled && g.offered ? fmtTok(g.loadedTokens || 0) : "–"),
+        },
+        { key: "calls", label: "Calls", num: true, title: `Times its tools were called in ${days}`, render: (g) => fmtInt(g.calls) },
+    ];
+    const table = region((paint) =>
+        dataTable({
+            cols,
+            rows: groups,
+            sort: st.mcpSort,
+            onSort: (key) => {
+                st.mcpSort = nextSort(st.mcpSort, key, key === "name" || key === "status" || key === "source" ? "asc" : "desc");
+                paint();
+            },
+            rowProps: (g) => (on(g) ? null : { class: "off" }),
+        }),
+    );
+    return sec(
+        ui,
+        "mcp",
+        "MCP servers",
+        { hint: days, actions: staleBadge(data) },
+        h(
+            "p",
+            { class: "lead" },
+            strong(`${fmtInt(live.length)} of ${plural(groups.length, "MCP server")}`),
+            groups.length === 1 ? " is on" : " are on",
+            broken ? ` (${fmtInt(broken)} failed to start)` : "",
+            loaded > 0 ? `, keeping ≈ ${fmtTok(loaded)} tokens of tool definitions loaded in every request` : "",
+            ".",
+            idleText,
+        ),
+        scopeNote(data),
+        table.el,
+        canSwitch(data) ? note("Switching a server on starts it, which can take a few seconds; one that fails to start shows its error here.") : null,
+    );
+}
+
+function instructionsCard(data, ui) {
+    const cu = data.customize;
+    if (!cu) return null;
+    const rows = cu.instructions;
+    if (!Array.isArray(rows)) {
+        const why = data.host && !data.host.toolsAvailable ? "Instruction files are listed once a Copilot session has opened this dashboard." : "The instruction files could not be read just now.";
+        return sec(ui, "instructions", "Instruction files", null, empty(why));
+    }
+    if (!rows.length) {
+        return sec(ui, "instructions", "Instruction files", null, empty(`No instruction files found in ${inventoryFrom(data)} (no AGENTS.md, copilot-instructions.md or *.instructions.md).`));
+    }
+    const listed = rows.filter((r) => !r.unlisted);
+    const live = listed.filter((r) => r.enabled);
+    const text = live.reduce((a, r) => a + (r.tokens || 0), 0);
+    const on = (r) => shownState("instruction", r.id, r.enabled);
+    const cols = [
+        {
+            key: "enabled",
+            label: "On",
+            cls: "sw-col",
+            value: (r) => (r.enabled ? 1 : 0),
+            render: (r) => switchFor(data, ui, { kind: "instruction", id: r.id, name: r.name, enabled: r.enabled, locked: r.startsOff ? STARTS_OFF : "" }),
+        },
+        {
+            key: "name",
+            label: "File",
+            cls: "name",
+            render: (r) => [
+                code(r.name),
+                r.startsOff ? [" ", badge("starts off", "dim", STARTS_OFF)] : null,
+                r.unlisted ? [" ", badge("not loaded", "dim", "Switched off from here, but no longer part of this session's instructions")] : null,
+                r.path && r.path !== r.name ? h("span", { class: "sub", title: r.path }, r.path) : null,
+                flashOf("instruction", r.id, r.enabled),
+            ],
+        },
+        { key: "location", label: "Where", value: (r) => LOCATION[r.location] || r.location || "", render: (r) => (r.location ? badge(LOCATION[r.location] || r.location, "kind") : "–") },
+        { key: "tokens", label: "Size", num: true, title: "Rough size of the file's text, in tokens", value: (r) => r.tokens || 0, render: (r) => (r.tokens ? `≈ ${fmtTok(r.tokens)}` : "–") },
+        {
+            key: "applyTo",
+            label: "Applies to",
+            cls: "wide",
+            sortable: false,
+            render: (r) => (r.applyTo && r.applyTo.length ? r.applyTo.join(", ") : h("span", { class: "dim" }, "every request")),
+        },
+    ];
+    const table = region((paint) =>
+        dataTable({
+            cols,
+            rows,
+            sort: st.instrSort,
+            onSort: (key) => {
+                st.instrSort = nextSort(st.instrSort, key, key === "name" || key === "location" ? "asc" : "desc");
+                paint();
+            },
+            rowProps: (r) => (on(r) ? null : { class: "off" }),
+        }),
+    );
+    return sec(
+        ui,
+        "instructions",
+        "Instruction files",
+        { hint: plural(listed.length, "file") },
+        h("p", { class: "lead" }, strong(`${fmtInt(live.length)} of ${plural(listed.length, "instruction file")}`), listed.length === 1 ? " is on" : " are on", text > 0 ? `, about ${fmtTok(text)} tokens of text in total.` : "."),
+        scopeNote(data),
+        table.el,
+        canSwitch(data) ? note("This dashboard tracks which files it switched off, because Copilot can't report that; the first change here may switch back on a file you turned off in the app's Customize panel.") : null,
+        canSwitch(data) ? note("Prompt files can't be switched here: Copilot has no setting for them.") : null,
     );
 }
 
@@ -877,6 +1157,11 @@ function part(name, build) {
 /** Returns false when the repaint was skipped because the user is selecting text; `force` is for user-driven repaints. */
 export function renderContext(root, data, ui, force = false) {
     if (!force && root.childNodes.length && selecting(root)) return false;
+    // A newer report is the truth about every switch, so what was assumed while waiting for it no longer applies.
+    if (data !== st.seen) {
+        st.seen = data;
+        st.assumed.clear();
+    }
     fill(
         root,
         part("notices", () => banners(data, ui)),
@@ -886,6 +1171,8 @@ export function renderContext(root, data, ui, force = false) {
         part("tools", () => toolsCard(data, ui)),
         part("other tools", () => elsewhereCard(data, ui)),
         part("skills", () => skillsCard(data, ui)),
+        part("MCP servers", () => mcpCard(data, ui)),
+        part("instruction files", () => instructionsCard(data, ui)),
         part("sub-agents", () => agentsCard(data, ui)),
         part("output size", () => hogsCard(data, ui)),
         part("cost", () => costCard(data, ui)),

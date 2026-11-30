@@ -171,22 +171,25 @@ export function fill(el, ...kids) {
 
 /**
  * Remembers which control has focus so a full re-render can hand it back. Session rows are skipped:
- * they reorder between renders, so the Agents module restores those by id instead.
+ * they reorder between renders, so the Agents module restores those by id instead. Controls carrying
+ * a data-focus key are found by it, which survives reordering; the rest by position among their siblings.
  */
 export function captureFocus(root) {
     const el = document.activeElement;
     if (!el || el === document.body || !root.contains(el) || el.closest(".row")) return null;
-    const sel = el.tagName.toLowerCase() + (el.classList.length ? `.${CSS.escape(el.classList[0])}` : "");
     const card = el.closest("[data-card]");
+    const where = card ? card.dataset.card : "";
+    if (el.dataset.focus) return { card: where, key: el.dataset.focus, start: null, end: null };
+    const sel = el.tagName.toLowerCase() + (el.classList.length ? `.${CSS.escape(el.classList[0])}` : "");
     const idx = [...(card || root).querySelectorAll(sel)].indexOf(el);
     if (idx < 0) return null;
-    return { card: card ? card.dataset.card : "", sel, idx, start: el.selectionStart ?? null, end: el.selectionEnd ?? null };
+    return { card: where, sel, idx, start: el.selectionStart ?? null, end: el.selectionEnd ?? null };
 }
 
 export function restoreFocus(root, saved) {
     if (!saved) return;
     const scope = saved.card ? root.querySelector(`[data-card="${CSS.escape(saved.card)}"]`) : root;
-    const el = scope && scope.querySelectorAll(saved.sel)[saved.idx];
+    const el = scope && (saved.key ? scope.querySelector(`[data-focus="${CSS.escape(saved.key)}"]`) : scope.querySelectorAll(saved.sel)[saved.idx]);
     if (!el) return;
     el.focus({ preventScroll: true });
     if (saved.start !== null && typeof el.setSelectionRange === "function") {
