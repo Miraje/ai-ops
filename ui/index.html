@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0d1117" media="(prefers-color-scheme: dark)">
+<title>AI ops</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <div class="top-row">
+    <h1 class="brand">AI ops</h1>
+    <nav class="tabs" role="tablist" aria-label="Sections">
+      <button type="button" class="tab" role="tab" id="tab-agents" data-tab="agents" aria-controls="panel-agents" aria-selected="true">Agents<span class="tab-badge" id="badge-agents" hidden></span></button>
+      <button type="button" class="tab" role="tab" id="tab-context" data-tab="context" aria-controls="panel-context" aria-selected="false" tabindex="-1">Context &amp; tools<span class="tab-badge" id="badge-context" hidden></span></button>
+    </nav>
+    <div class="top-tools">
+      <label class="win" id="win-wrap" hidden>
+        <span class="sr">Time window</span>
+        <select id="win" aria-label="Time window">
+          <option value="1">Last 24 hours</option>
+          <option value="7">Last 7 days</option>
+          <option value="30">Last 30 days</option>
+          <option value="90">Last 90 days</option>
+          <option value="0">All time</option>
+        </select>
+      </label>
+      <span class="live" id="live" role="status" aria-live="polite"><span class="live-dot"></span><span id="live-text">Connecting…</span><span class="live-age" id="live-age" aria-hidden="true"></span></span>
+      <button type="button" class="icon-btn" id="refresh" title="Refresh now" aria-label="Refresh now">&#8635;</button>
+    </div>
+  </div>
+</header>
+<main id="main">
+  <section id="panel-agents" role="tabpanel" aria-labelledby="tab-agents"></section>
+  <section id="panel-context" role="tabpanel" aria-labelledby="tab-context" hidden></section>
+</main>
+<noscript><p class="banner bad">This dashboard needs JavaScript.</p></noscript>
+<script type="module" src="app.js"></script>
+</body>
+</html>

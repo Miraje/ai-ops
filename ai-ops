@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Launcher for the AI ops dashboard outside the Copilot app (browser, IDE terminal).
+# Finds a Node.js that is new enough for node:sqlite, then runs standalone.mjs next to this file.
+set -u
+
+resolve_link() {
+  local src="$1" dir
+  while [ -h "$src" ]; do
+    dir="$(cd -P "$(dirname "$src")" && pwd)"
+    src="$(readlink "$src")"
+    case "$src" in /*) ;; *) src="$dir/$src" ;; esac
+  done
+  dir="$(cd -P "$(dirname "$src")" && pwd)"
+  printf '%s/%s\n' "$dir" "$(basename "$src")"
+}
+
+# node:sqlite is unflagged from Node 22.13 (and 23.4).
+node_ok() {
+  "$1" -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>=24||(a===23&&b>=4)||(a===22&&b>=13)?0:1)' 2>/dev/null
+}
+
+find_node() {
+  local c
+  for c in "${AI_OPS_NODE:-}" "$(command -v node 2>/dev/null)"; do
+    if [ -n "$c" ] && [ -x "$c" ] && node_ok "$c"; then printf '%s\n' "$c"; return 0; fi
+  done
+  # Shells that load nvm lazily (or not at all, like an IDE launching this) have no node on PATH.
+  for c in $(ls -d "$HOME"/.nvm/versions/node/*/bin/node 2>/dev/null | sort -rV) /opt/homebrew/bin/node /usr/local/bin/node; do
+    if [ -x "$c" ] && node_ok "$c"; then printf '%s\n' "$c"; return 0; fi
+  done
+  return 1
+}
+
+self="$(resolve_link "${BASH_SOURCE[0]}")"
+here="$(dirname "$self")"
+
+node="$(find_node)" || {
+  echo "ai-ops needs Node.js 22.13 or newer (it uses the built-in node:sqlite) and could not find one." >&2
+  echo "Install it (for example: nvm install 24), or set AI_OPS_NODE to a node binary." >&2
+  exit 1
+}
+
+# Name to show in hints: plain "ai-ops" only when that really is this launcher.
+cmd="ai-ops"
+on_path="$(command -v ai-ops 2>/dev/null || true)"
+if [ -z "$on_path" ] || [ "$(resolve_link "$on_path")" != "$self" ]; then
+  cmd="${self/#$HOME/~}"
+fi
+export AI_OPS_CMD="$cmd"
+
+NODE_NO_WARNINGS=1 exec "$node" "$here/standalone.mjs" "$@"

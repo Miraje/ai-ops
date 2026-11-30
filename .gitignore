@@ -1,0 +1,5 @@
+# Runtime data: the secret URL token, the tool inventory snapshot, logs and preferences
+artifacts/
+
+.DS_Store
+node_modules/
