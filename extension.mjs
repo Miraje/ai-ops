@@ -3,9 +3,10 @@
 // context usage: which tools, skills and agents are offered versus actually used, what that
 // costs in AIU, and what to change to use AI more efficiently.
 //
-// It reads ~/.copilot data and this session's RPC state. The one thing it changes is what you switch
-// in the dashboard: skills, MCP servers and instruction files, for this session only. The actions
-// below that the agent can call are read-only. The UI is a loopback page served by lib/server.mjs.
+// It reads ~/.copilot data and this session's RPC state. It changes things only when you ask for it in
+// the dashboard: switching skills, MCP servers and instruction files on or off for this session, and, when
+// you clean up, moving them to a bin where you can restore them or delete them for good. The actions below
+// that the agent can call are read-only. The UI is a loopback page served by lib/server.mjs.
 
 import { joinSession, createCanvas, CanvasError } from "@github/copilot-sdk/extension";
 import { createDashboard } from "./lib/server.mjs";

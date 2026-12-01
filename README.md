@@ -1,8 +1,9 @@
 # ai-ops
 
 A personal dashboard for the GitHub Copilot app. One place to see every agent session and its
-status, plus an analysis of context and tool usage so you can spot waste, and switches to turn off
-the skills, MCP servers and instruction files a session does not need.
+status, plus an analysis of context and tool usage so you can spot waste, switches to turn off
+the skills, MCP servers and instruction files a session does not need, and a safe way to remove the
+ones you never use (they wait in a bin until you delete them for good).
 
 ## Install
 
@@ -52,10 +53,12 @@ Options: `--port N` serves on another port (default 47813, remembered); `--no-op
   Whenever the dashboard is used inside the Copilot app it saves them to `artifacts/inventory.json`, and
   the browser version reuses that snapshot, labelled with its age, so it can be out of date. Until a
   snapshot exists the Context tab says so; usage, cost and the suggestions that do not need the inventory
-  still work. The "Background tasks" card exists only in the app, and the on/off switches are locked
-  here (see [Switching things on and off](#switching-things-on-and-off)).
-- The server keeps running until you stop it or reboot. The launcher finds a suitable Node.js
-  automatically, including through nvm.
+  still work. The "Background tasks" card exists only in the app, and the on/off switches and removing
+  things are locked here (see [Switching things on and off](#switching-things-on-and-off) and
+  [Cleaning up](#cleaning-up)). The "Removed items" card still lists what is in the bin.
+- The server keeps running until you stop it or reboot. It does not start at login, so run `ai-ops open`
+  (or `ai-ops start`) again after a reboot. The launcher finds a suitable Node.js automatically,
+  including through nvm.
 - IntelliJ: add `ai-ops open` under Settings → Tools → External Tools for a menu entry, or keep
   `ai-ops status -w` open in the terminal tool window.
 
@@ -80,7 +83,9 @@ tasks of the host session, runtimes (processes hosting sessions) and MCP server 
 - **Tools: offered vs. used**: every tool the session offers, whether it is loaded into each request
   or on demand, and how often it was really called. Filter, sort, or click a source tile.
 - **Skills, MCP servers, instruction files**: what each one adds to every request, how often it is
-  really used, and a switch to turn it off for the session.
+  really used, a switch to turn it off for the session, and a tick box to remove it for good
+  (see [Cleaning up](#cleaning-up)).
+- **Removed items**: what you removed, waiting to be restored or deleted forever.
 - **Agents, big outputs, cost (AIU), approvals, per-session table.**
 - Window selector (24 h to all time). "Analyse this session" scopes everything to one session.
 
@@ -112,11 +117,55 @@ The Skills, MCP servers and Instruction files cards have a switch on every row.
   applies them again when the extension loads. The first change there may switch back on a file you had
   turned off in the Customize panel, and a file that starts switched off stays locked: turn it on in the app.
 
+## Cleaning up
+
+Switching something off only changes one session. To get rid of what you no longer want, tick it and
+remove it. Nothing is deleted at that point: it moves to a bin, and you decide later whether to put it
+back or delete it forever.
+
+| Kind | What can be removed | What happens |
+| --- | --- | --- |
+| Skills | A skill folder in `~/.agents/skills`, `~/.copilot/skills` or `~/.claude/skills` | The folder moves to the bin; Restore puts it back |
+| MCP servers | A server you added in `~/.copilot/mcp-config.json` | Its entry leaves that file for the bin; Restore adds it back |
+| Instruction files | A user-level `AGENTS.md`, `copilot-instructions.md`, `CLAUDE.md`, `GEMINI.md` or `*.instructions.md` inside a dot-folder of your home folder | The file moves to the bin; Restore puts it back |
+
+1. **Tick** the boxes at the start of the rows. The box in a card's header ticks every row currently
+   shown, so filter first. A bar with the count appears at the bottom of the page.
+2. Press **Remove…**. A dialog lists exactly what will move and from where, with a note for anything
+   that deserves a second look. Nothing has changed yet; **Cancel** leaves everything as it is.
+3. Confirm with **Move N items to the bin**. Every item is checked again first: one that changed since the
+   dialog opened is skipped and reported, and a dialog older than five minutes is refused outright.
+
+The **Removed items** card lists the bin. **Restore** puts an item back where it was (and refuses if
+something is already there), **Delete forever** is the only step that cannot be undone, and
+**Empty the bin…** deletes everything in it forever, after asking.
+
+- **Only your own files can be removed.** Built-in, plugin, repository and app-provided skills, and
+  servers or instruction files that come from anywhere else, have no tick box, and the row says why.
+- **Sessions cannot be deleted here.** The dashboard never removes a session; use the Copilot app.
+- **Instruction files are offered only when the session that opened the dashboard loads them.** Copilot
+  reports them per session, and a chat without a project often has none.
+- **The bin is `artifacts/removed/`** inside this extension's folder, readable only by you and not
+  committed. An MCP server keeps its settings there, including any keys or tokens, until you delete it
+  forever.
+- **Running sessions are not changed.** They may keep what they loaded, or fail to read a file that was
+  removed. The dashboard asks Copilot to reload skills and instruction files right after a clean-up,
+  for the session that opened it. An MCP server stays connected until its session restarts; switch it
+  off (above) to stop using it now.
+- **Shared folders.** `~/.agents/skills` and `~/.claude/skills` are read by other AI tools too, which
+  lose the skill as well. The skills CLI's lock file (`~/.agents/.skill-lock.json`) is left unchanged,
+  so that tool may still list a skill you removed; the dialog warns about it.
+- A symbolic link is moved as a link: what it points to is never touched.
+- The MCP settings file is rewritten in one step but without any lock shared with Copilot, so do not
+  edit MCP servers in the app while a clean-up runs.
+- **Only inside the Copilot app**, like the switches. In a browser or IntelliJ the bin is listed but
+  nothing can be removed or restored. The canvas actions an agent can call never remove anything.
+
 ## Where the data comes from
 
 Everything it reads is local: `~/.copilot/data.db`, `session-state/*/events.jsonl`, `inuse.<pid>.lock`
-files, `ps`, and the SDK session RPC of the session that loaded the extension. It reads only; the
-one thing it changes is what you switch on or off above, and only when you click.
+files, `ps`, and the SDK session RPC of the session that loaded the extension. It reads only, except for
+what you switch on or off, and what you remove, restore or delete forever above; those happen only when you click.
 
 - Prompts, commands and tool arguments are never displayed. Session titles and MCP error text are.
 - The tool, skill, agent, MCP and instruction inventory is the **host session's**; usage counts cover
@@ -130,13 +179,20 @@ Inside the app the server binds to `127.0.0.1` on a random port behind a random 
 The standalone server uses the same checks with a fixed port and a token that persists in
 `artifacts/standalone.json`, so treat its address like a password (`ai-ops rotate` replaces it).
 Requests need a matching Host, and cross-site Origin / `Sec-Fetch-Site` values are rejected. POST is
-JSON-only with a 4 KB cap. Preferences (tab, window, filters, collapsed cards) are stored in `artifacts/prefs.json`.
-The only request that changes anything outside the dashboard is `POST api/toggle`; it accepts just a
-skill name, MCP server name or instruction file id plus on/off, and the standalone server refuses it.
+JSON-only with a 4 KB cap (64 KB for the clean-up requests, which carry the ticked items). Preferences (tab,
+window, filters, collapsed cards) are stored in `artifacts/prefs.json`.
+Only three requests change anything outside the dashboard. `POST api/toggle` accepts just a skill name, MCP
+server name or instruction file id plus on/off. Clean-up takes two: `POST api/cleanup/plan` only inspects what
+you ticked and returns a single-use plan id (valid for five minutes), and `POST api/cleanup/apply` runs that
+plan and nothing else, after checking every item again. Clean-up requests must also carry an `Origin` that is
+exactly this server and `Sec-Fetch-Site: same-origin`. The paths it can touch are the ones listed under
+[Cleaning up](#cleaning-up); a ticked row only names an item, never a path. The standalone server refuses all
+three, and answers `GET api/cleanup/bin` (the list) only.
 
-Files in `artifacts/` are readable only by you (mode 0600). The inventory snapshot holds tool, skill and agent
-names, sizes and MCP error text; `toggles.json` holds the ids (paths) of switched-off instruction files;
-the standalone log holds no secret.
+Files in `artifacts/` are readable only by you (mode 0600, folders 0700). The inventory snapshot holds tool,
+skill and agent names, sizes and MCP error text; `toggles.json` holds the ids (paths) of switched-off
+instruction files; `removed/` holds what you removed, including MCP server settings with any keys or tokens
+until you delete them forever; the standalone log holds no secret.
 
 Footprint: the extension adds no tools, hooks or prompt text to your sessions. Its only cost is its
 one-line entry in the canvas catalog (a few dozen tokens).
@@ -145,7 +201,9 @@ one-line entry in the canvas catalog (a few dozen tokens).
 
 `extension.mjs` canvas wiring and actions (`get_status`, `get_context_report`, `refresh`) ·
 `standalone.mjs` + `ai-ops` the command-line launcher and terminal summary ·
-`lib/` collectors and analysis · `ui/` the dashboard (plain ES modules, no build step) ·
-`test/` tests for the switches against a mock session (`node --test`, no dependencies).
+`lib/` collectors and analysis (`removable.mjs` decides what may be removed, `cleanup.mjs` plans and applies
+removals and runs the bin) · `ui/` the dashboard (plain ES modules, no build step) ·
+`test/` tests for the switches and the clean-up against a mock session and temporary home folders
+(`node --test`, no dependencies, never touches your real files).
 UI edits need only a page reload; edits to `lib/` or `extension.mjs` need `extensions_reload`, and
 `ai-ops restart` for the standalone server.

@@ -3,6 +3,7 @@
 
 import { h, s, fill, clamp, plural, fmtInt, fmtTok, fmtAiu, fmtPct, fmtDur, fmtDateTime, timeEl, captureFocus, restoreFocus } from "./dom.js";
 import { badge, kpi, banner, empty, note, card, chips, searchBox, stackBar, legend, dataTable, nextSort, toggle } from "./widgets.js";
+import { pickColumn, goneBadge, prune, selectionBar, binParts } from "./cleanup.js";
 
 const TOOL_LIMIT = 25;
 const SKILL_LIMIT = 15;
@@ -625,9 +626,14 @@ function skillsCard(data, ui) {
     const view = SKILL_VIEWS.find((v) => v.id === st.skillView) || SKILL_VIEWS[0];
     const items = SKILL_VIEWS.filter((v) => v.id === "all" || rows.some(v.test)).map((v) => ({ id: v.id, label: v.label, count: rows.filter(v.test).length }));
     const on = (r) => shownState("skill", r.name, r.enabled);
+    const shown = rows.filter(view.test);
     const cols = [
+        // Picking every skill of a long list also shows the whole list, so nothing picked stays out of sight.
+        pickColumn(data, ui, "skill", shown, () => {
+            st.skillsAll = true;
+        }),
         { key: "enabled", label: "On", cls: "sw-col", value: (r) => (r.enabled ? 1 : 0), render: (r) => switchFor(data, ui, { kind: "skill", id: r.name, enabled: r.enabled }) },
-        { key: "name", label: "Skill", cls: "name", render: (r) => [code(r.name), flashOf("skill", r.name, r.enabled)] },
+        { key: "name", label: "Skill", cls: "name", render: (r) => [code(r.name), r.gone ? [" ", goneBadge("skill")] : null, flashOf("skill", r.name, r.enabled)] },
         { key: "source", label: "Source", cls: "wide", render: (r) => srcLabel(r.source) },
         {
             key: "tokens",
@@ -644,11 +650,11 @@ function skillsCard(data, ui) {
         { key: "userInvoked", label: "By you", num: true, title: "Times you invoked it yourself", render: (r) => fmtInt(r.userInvoked) },
         { key: "sessions", label: "Sessions", num: true, cls: "wide", render: (r) => fmtInt(r.sessions) },
         { key: "last", label: "Last used", num: true, render: (r) => lastUsed(r.last) },
-    ];
+    ].filter(Boolean);
     const table = region((paint) =>
         dataTable({
             cols,
-            rows: rows.filter(view.test),
+            rows: shown,
             sort: st.skillSort,
             onSort: (key) => {
                 st.skillSort = nextSort(st.skillSort, key, key === "name" || key === "source" ? "asc" : "desc");
@@ -715,12 +721,18 @@ function mcpCard(data, ui) {
         return [fmtInt(g.offered), g.loaded ? h("span", { class: "dim" }, ` · ${fmtInt(g.loaded)} loaded`) : null];
     };
     const cols = [
+        pickColumn(data, ui, "mcp", groups),
         { key: "enabled", label: "On", cls: "sw-col", value: (g) => (g.enabled ? 1 : 0), render: (g) => switchFor(data, ui, { kind: "mcp", id: g.name, enabled: g.enabled }) },
         {
             key: "name",
             label: "Server",
             cls: "name",
-            render: (g) => [code(g.name), g.enabled && g.error ? h("span", { class: "sub bad", title: g.error }, shorten(String(g.error).replace(/^failed to initialize MCP client:\s*/i, ""), 120)) : null, flashOf("mcp", g.name, g.enabled)],
+            render: (g) => [
+                code(g.name),
+                g.gone ? [" ", goneBadge("mcp")] : null,
+                g.enabled && g.error ? h("span", { class: "sub bad", title: g.error }, shorten(String(g.error).replace(/^failed to initialize MCP client:\s*/i, ""), 120)) : null,
+                flashOf("mcp", g.name, g.enabled),
+            ],
         },
         { key: "status", label: "Status", value: (g) => (g.enabled ? g.status || "unknown" : "disabled"), render: (g) => mcpBadge(g) },
         { key: "source", label: "Source", cls: "wide", render: (g) => srcLabel(g.source) },
@@ -734,7 +746,7 @@ function mcpCard(data, ui) {
             render: (g) => (inv && g.enabled && g.offered ? fmtTok(g.loadedTokens || 0) : "–"),
         },
         { key: "calls", label: "Calls", num: true, title: `Times its tools were called in ${days}`, render: (g) => fmtInt(g.calls) },
-    ];
+    ].filter(Boolean);
     const table = region((paint) =>
         dataTable({
             cols,
@@ -784,6 +796,7 @@ function instructionsCard(data, ui) {
     const text = live.reduce((a, r) => a + (r.tokens || 0), 0);
     const on = (r) => shownState("instruction", r.id, r.enabled);
     const cols = [
+        pickColumn(data, ui, "instruction", rows),
         {
             key: "enabled",
             label: "On",
@@ -797,6 +810,7 @@ function instructionsCard(data, ui) {
             cls: "name",
             render: (r) => [
                 code(r.name),
+                r.gone ? [" ", goneBadge("instruction")] : null,
                 r.startsOff ? [" ", badge("starts off", "dim", STARTS_OFF)] : null,
                 r.unlisted ? [" ", badge("not loaded", "dim", "Switched off from here, but no longer part of this session's instructions")] : null,
                 r.path && r.path !== r.name ? h("span", { class: "sub", title: r.path }, r.path) : null,
@@ -812,7 +826,7 @@ function instructionsCard(data, ui) {
             sortable: false,
             render: (r) => (r.applyTo && r.applyTo.length ? r.applyTo.join(", ") : h("span", { class: "dim" }, "every request")),
         },
-    ];
+    ].filter(Boolean);
     const table = region((paint) =>
         dataTable({
             cols,
@@ -836,6 +850,11 @@ function instructionsCard(data, ui) {
         canSwitch(data) ? note("This dashboard tracks which files it switched off, because Copilot can't report that; the first change here may switch back on a file you turned off in the app's Customize panel.") : null,
         canSwitch(data) ? note("Prompt files can't be switched here: Copilot has no setting for them.") : null,
     );
+}
+
+function binCard(data, ui) {
+    const bin = binParts(data, ui);
+    return bin ? sec(ui, "bin", "Removed items", { hint: bin.hint, fold: bin.fold }, ...bin.body) : null;
 }
 
 function agentsCard(data, ui) {
@@ -1164,6 +1183,8 @@ export function renderContext(root, data, ui, force = false) {
     }
     fill(
         root,
+        // Runs first: what was ticked has to match the rows about to be drawn.
+        part("selection", () => prune(data)),
         part("notices", () => banners(data, ui)),
         part("summary", () => kpiStrip(data)),
         part("suggestions", () => recsCard(data, ui)),
@@ -1173,12 +1194,15 @@ export function renderContext(root, data, ui, force = false) {
         part("skills", () => skillsCard(data, ui)),
         part("MCP servers", () => mcpCard(data, ui)),
         part("instruction files", () => instructionsCard(data, ui)),
+        part("removed items", () => binCard(data, ui)),
         part("sub-agents", () => agentsCard(data, ui)),
         part("output size", () => hogsCard(data, ui)),
         part("cost", () => costCard(data, ui)),
         part("approvals", () => approvalsCard(data, ui)),
         part("sessions", () => sessionsCard(data, ui)),
         part("notes", () => footnote(data)),
+        // Last, so it can follow the page while anything is ticked.
+        part("selected items", () => selectionBar(data, ui)),
     );
     return true;
 }

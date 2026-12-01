@@ -69,10 +69,13 @@ const timeout = (ms) => (typeof AbortSignal !== "undefined" && AbortSignal.timeo
 const sig = (data) => JSON.stringify(data, (k, v) => (VOLATILE.has(k) ? undefined : v));
 const ctxKey = () => `${prefs.days}|${state.scope ? state.scope.id : ""}`;
 
+/** A refused or failed call carries its status code, so callers can tell "the extension said no" from "no answer". */
+const failure = (message, status) => Object.assign(new Error(message), { status });
+
 /** Relative URLs on purpose: the page lives under a secret path prefix. */
 async function api(path, timeoutMs = 8000) {
     const res = await fetch(`api/${path}`, { cache: "no-store", signal: timeout(timeoutMs) });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) throw failure(`HTTP ${res.status}`, res.status);
     return res.json();
 }
 
@@ -85,7 +88,7 @@ async function post(path, body, timeoutMs = 30000) {
     } catch {
         // No JSON in the body: the status alone is reported below.
     }
-    if (!res.ok) throw new Error((data && data.error) || `HTTP ${res.status}`);
+    if (!res.ok) throw failure((data && data.error) || `HTTP ${res.status}`, res.status);
     return data;
 }
 

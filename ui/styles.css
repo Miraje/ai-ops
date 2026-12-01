@@ -367,8 +367,8 @@ ol.biggest > li { padding-left: 2px; }
 
 .tbl-wrap { min-width: 0; }
 .tbl-wrap > .more { display: block; margin-top: 8px; }
-/* The 2px bleed absorbs sub-pixel column rounding, which would otherwise show an empty scrollbar. */
-.scroll-x { max-width: calc(100% + 2px); margin-right: -2px; padding-right: 2px; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
+/* The 2px bleed absorbs sub-pixel column rounding, which would otherwise show an empty scrollbar. Positioned so that visually hidden labels (position: absolute) stay inside it instead of widening the page. */
+.scroll-x { position: relative; max-width: calc(100% + 2px); margin-right: -2px; padding-right: 2px; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
 .tbl { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 .tbl th, .tbl td { padding: 6px 10px; text-align: left; white-space: nowrap; vertical-align: middle; border-bottom: 1px solid var(--line-soft); }
 .tbl th { font-size: var(--fs-xs); font-weight: var(--fw-semi); color: var(--muted); border-bottom-color: var(--line); }
@@ -478,6 +478,66 @@ details.how { color: var(--muted); }
 details.how summary { padding: 4px 0; font-size: var(--fs-sm); }
 details.how ul.plain { margin-top: 6px; font-size: var(--fs-sm); }
 
+/* ---------- cleaning up: ticks, the selection bar, the dialog, the bin ---------- */
+
+.pick { width: 15px; height: 15px; margin: 0; vertical-align: middle; accent-color: var(--blue); }
+.pick:disabled { opacity: 0.4; }
+.pick[aria-disabled="true"], .pointer-on-hover .pick[aria-disabled="true"] { cursor: not-allowed; opacity: 0.4; }
+
+.btn.danger { border-color: var(--red-line); background: var(--red-bg); color: var(--red-ink); }
+.btn.danger:hover { background: color-mix(in srgb, var(--red) 22%, var(--bg)); }
+.btn.quiet { border-color: var(--line); background: var(--bg); color: var(--fg); }
+.btn.quiet:hover { background: var(--surface-2); }
+.mini-btn.danger { border-color: var(--red-line); color: var(--red-ink); }
+.mini-btn.danger:hover { background: var(--red-bg); }
+.mini-btn[aria-disabled="true"], .pointer-on-hover .mini-btn[aria-disabled="true"] { cursor: not-allowed; opacity: 0.5; }
+.mini-btn[aria-disabled="true"]:hover { background: var(--bg); }
+
+/* Follows the page while anything is ticked; opaque, because it sits over the tables. */
+.sel-bar { position: sticky; bottom: 10px; z-index: 20; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 12px; border: 1px solid var(--blue-line); border-radius: var(--radius); background: var(--blue-bg); box-shadow: 0 6px 20px rgb(0 0 0 / 0.22); font-size: var(--fs-sm); }
+.sel-text { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+
+.cl-dialog { width: min(640px, calc(100vw - 24px)); max-width: none; max-height: calc(100vh - 24px); padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); color: var(--fg); box-shadow: 0 18px 50px rgb(0 0 0 / 0.4); }
+.cl-dialog[open] { display: flex; flex-direction: column; }
+.cl-dialog::backdrop { background: rgb(0 0 0 / 0.5); }
+.cl-dialog.danger { border-color: var(--red-line); }
+.cl-dialog.danger .cl-foot .btn.danger { border-color: var(--red-solid); background: var(--red-solid); color: #fff; }
+.cl-head { flex: none; padding: 14px 16px 6px; }
+.cl-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 6px 16px 12px; overflow-y: auto; overscroll-behavior: contain; }
+.cl-foot { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 10px 16px 14px; border-top: 1px solid var(--line-soft); }
+.cl-foot:empty { display: none; }
+
+.cl-wait { padding: 16px 0; text-align: center; color: var(--muted); }
+.cl-wait::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 8px; vertical-align: -2px; border: 2px solid var(--line); border-top-color: var(--blue); border-radius: 50%; animation: spin 0.8s linear infinite; }
+.cl-lead { font-size: var(--fs-sm); }
+.cl-lead.bad { color: var(--red-ink); font-weight: var(--fw-semi); }
+.cl-items { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.cl-item { min-width: 0; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.cl-item.blocked { border-color: var(--amber-line); background: var(--amber-bg); }
+.cl-item.failed { border-color: var(--red-line); background: var(--red-bg); }
+.cl-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.cl-name { min-width: 0; overflow-wrap: anywhere; }
+.cl-size { margin-left: auto; font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cl-sub { margin-top: 2px; font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }
+.cl-sub.warn { color: var(--amber-ink); }
+.cl-sub.bad { color: var(--red-ink); }
+.cl-notes { margin: 0; padding-left: 18px; font-size: var(--fs-sm); color: var(--muted); }
+.cl-notes li + li { margin-top: 3px; }
+.cl-total { font-weight: var(--fw-semi); }
+
+.bin-bar { display: flex; justify-content: flex-end; }
+.bin-actions { display: inline-flex; gap: 6px; }
+.tbl th.act-col, .tbl td.act-col { width: 1%; text-align: right; }
+.tbl td.where > .dim { display: inline-block; max-width: 22rem; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+.tbl td .bin-meta { display: none; }
+
+@media (max-width: 520px) {
+  .sel-bar { bottom: 6px; padding: 8px 10px; }
+  .cl-dialog { width: calc(100vw - 12px); max-height: calc(100vh - 12px); }
+  .cl-head, .cl-body, .cl-foot { padding-left: 12px; padding-right: 12px; }
+  .cl-foot > .btn { flex: 1 1 auto; }
+}
+
 /* ---------- narrow panels ---------- */
 
 @media (max-width: 700px) {
@@ -502,6 +562,7 @@ details.how ul.plain { margin-top: 6px; font-size: var(--fs-sm); }
 }
 @container card (max-width: 640px) {
   .tbl .wide { display: none; }
+  .tbl td .bin-meta { display: block; }
   .tbl th, .tbl td { padding-left: 8px; padding-right: 8px; }
   .tbl td.name { min-width: 7.5rem; }
 }
@@ -512,6 +573,7 @@ details.how ul.plain { margin-top: 6px; font-size: var(--fs-sm); }
   }
   @media (max-width: 720px) {
     .tbl .wide { display: none; }
+    .tbl td .bin-meta { display: block; }
   }
 }
 
